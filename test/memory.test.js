@@ -44,7 +44,7 @@ test('remember and forget commands work through the assistant', async () => {
     const assistant = new Assistant(config, { log: () => {}, speakFn: async () => false, memory });
 
     assert.equal(parseCommand('remember my name is Rithish').type, 'remember_name');
-    assert.equal(parseCommand('jarvis remember that i like tea').type, 'remember_fact');
+    assert.equal(parseCommand('Jarvis, remember that I like tea').type, 'remember_fact');
     assert.equal(parseCommand('forget everything').what, 'all');
     assert.equal(parseCommand('forget my name').what, 'name');
     assert.equal(parseCommand('forget it').type, 'cancel');
