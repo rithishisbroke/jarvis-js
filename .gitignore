@@ -1,0 +1,10 @@
+node_modules/
+.tools/
+models/
+config.json
+*.log
+memory.json
+calendar.json
+reminders.json
+.freebuff/
+threads/

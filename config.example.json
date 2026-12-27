@@ -1,0 +1,85 @@
+{
+  "tv": {
+    "host": "192.168.1.50",
+    "port": 5555,
+    "adb": "adb",
+    "duck": false,
+    "duckRatio": 0.2
+  },
+  "audio": {
+    "backend": "auto",
+    "device": "@DEFAULT_SOURCE@",
+    "sampleRate": 16000,
+    "warmupMs": 400,
+    "command": null
+  },
+  "clap": {
+    "claps": 2,
+    "windowMs": 1100,
+    "minGapMs": 90,
+    "minRms": 0.025,
+    "noiseFactor": 2.0,
+    "crestMin": 1.2,
+    "minHfRatio": 0.3,
+    "maxBurstMs": 180,
+    "noiseWindowMs": 2000
+  },
+  "listen": {
+    "speechRms": 0.02,
+    "noiseFactor": 2.2,
+    "silenceMs": 600,
+    "startTimeoutMs": 4500,
+    "maxSeconds": 7,
+    "preRollMs": 300
+  },
+  "stt": {
+    "engine": "auto",
+    "moonshineModelDir": "models/sherpa-onnx-moonshine-base-en-int8",
+    "sherpaModelDir": "models/sherpa-onnx-whisper-base.en",
+    "modelDir": "models/vosk-model-small-en-us-0.15",
+    "numThreads": 0,
+    "secondOpinion": true
+  },
+  "tts": {
+    "enabled": true,
+    "engine": "auto",
+    "modelDir": "models/sherpa-tts/vits-piper-en_GB-alan-medium-int8",
+    "lang": "en-gb",
+    "speed": 1.0,
+    "numThreads": 0,
+    "command": "espeak-ng",
+    "voice": "en-us",
+    "rate": 170,
+    "pitch": 45
+  },
+  "brain": {
+    "enabled": true,
+    "ai": true,
+    "weather": true,
+    "location": "",
+    "unit": "c",
+    "timeoutMs": 9000
+  },
+  "netmirror": {
+    "otp": "111111"
+  },
+  "apps": {},
+  "myMusic": [
+    { "title": "Thunderstruck", "artist": "AC/DC" },
+    { "title": "Kesariya", "artist": "Arijit Singh" }
+  ],
+  "memory": {
+    "file": ""
+  },
+  "calendar": {
+    "file": ""
+  },
+  "reminders": {
+    "file": ""
+  },
+  "proactive": {
+    "enabled": true,
+    "idleDelayMs": 60000
+  },
+  "wakeResponse": "Yes, sir? What shall I do for you?"
+}

@@ -1,0 +1,24 @@
+{
+  "name": "jarvis-js",
+  "version": "1.0.0",
+  "description": "Offline clap-activated voice assistant for Arch Linux that controls a Google TV over ADB.",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "jarvis": "./bin/jarvis"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test",
+    "calibrate": "node src/index.js calibrate",
+    "tv": "node src/index.js tv"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "phonemizer": "^1.2.1",
+    "sherpa-onnx-node": "^2.0.4",
+    "voskify": "^0.3.1"
+  }
+}
