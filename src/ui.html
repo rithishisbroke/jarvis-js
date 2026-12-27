@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S.</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body {
+    font-family: "Segoe UI", "Roboto", "DejaVu Sans", "Liberation Sans", sans-serif;
+    color: #d9f7ff; user-select: none; -webkit-user-select: none; cursor: default;
+  }
+  #screen { position: fixed; inset: 0; background: #000; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  #text {
+    position: fixed; left: 8vw; right: 8vw; top: 66vh; text-align: center;
+    pointer-events: none; opacity: 0; transition: opacity .45s ease;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  #text.on { opacity: 1; }
+  #heard {
+    font-size: clamp(13px, 1.7vh, 17px); font-style: italic; letter-spacing: .04em;
+    color: #7fd6ef; opacity: 0; transition: opacity .3s; min-height: 0;
+  }
+  #heard.on { opacity: .85; }
+  #main {
+    font-size: clamp(19px, 3.1vh, 34px); font-weight: 300; letter-spacing: .045em;
+    line-height: 1.45; color: #e6fbff; max-width: 980px;
+    text-shadow: 0 0 12px rgba(64, 196, 255, .75), 0 0 38px rgba(30, 130, 255, .45);
+  }
+  #main.error { color: #ffb59c; text-shadow: 0 0 14px rgba(255, 120, 70, .6); }
+  #label {
+    font-size: clamp(10px, 1.25vh, 13px); letter-spacing: .55em; text-transform: uppercase;
+    color: #4fc8f5; opacity: .85; padding-left: .55em; min-height: 1em;
+  }
+  #label.pulse { animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+
+  #hint {
+    position: fixed; bottom: 5.5vh; left: 0; right: 0; text-align: center;
+    font-size: 11px; letter-spacing: .5em; padding-left: .5em; color: #2a9fd6;
+    opacity: 0; transition: opacity 1.2s ease; pointer-events: none;
+  }
+  #hint.on { opacity: .55; }
+
+  #offline {
+    position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center; gap: 14px; padding: 8vw; background: #000;
+  }
+  #offline.on { display: flex; }
+  #offline h1 {
+    margin: 0; font-weight: 300; font-size: clamp(18px, 2.6vh, 28px);
+    letter-spacing: .3em; color: #7fe2ff; text-shadow: 0 0 18px rgba(60, 190, 255, .6);
+  }
+  #offline p { margin: 0; color: #86c9df; font-size: clamp(13px, 1.7vh, 16px); line-height: 1.5; }
+  #offline code { color: #d9f7ff; background: #06131c; padding: 3px 8px; border-radius: 4px; font-size: .92em; }
+</style>
+</head>
+<body>
+<div id="screen"><canvas id="canvas"></canvas></div>
+
+<div id="text" aria-live="polite">
+  <div id="heard"></div>
+  <div id="main"></div>
+  <div id="label"></div>
+</div>
+<div id="hint">CLAP TWICE TO WAKE</div>
+
+<div id="offline">
+  <h1>J.A.R.V.I.S.</h1>
+  <p id="offline-msg">Jarvis is offline.</p>
+  <p>Start it again with <code>./bin/jarvis ui</code></p>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const textBox = document.getElementById('text');
+  const heardEl = document.getElementById('heard');
+  const mainEl = document.getElementById('main');
+  const labelEl = document.getElementById('label');
+  const hintEl = document.getElementById('hint');
+  const offlineEl = document.getElementById('offline');
+  const offlineMsgEl = document.getElementById('offline-msg');
+
+  const params = new URLSearchParams(location.search);
+  const previewMode = params.has('preview');
+
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // --- state ---------------------------------------------------------------
+  let mode = 'idle';
+  let level = 0;        // smoothed reactor power, 0..1
+  let flash = 0;        // wake burst, 1 -> 0
+  let textOn = false;
+  let hideTimer = null;
+  let hintTimer = null;
+  let lastError = '';
+  const particles = [];
+
+  function setText({ heard, main, label, pulse = false, error = false } = {}) {
+    if (heard !== undefined) {
+      heardEl.textContent = heard;
+      heardEl.classList.toggle('on', Boolean(heard));
+    }
+    if (main !== undefined) mainEl.textContent = main;
+    mainEl.classList.toggle('error', Boolean(error));
+    if (label !== undefined) {
+      labelEl.textContent = label;
+      labelEl.classList.toggle('pulse', Boolean(pulse));
+    }
+  }
+
+  function showText() {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+    textBox.classList.add('on');
+    textOn = true;
+    hintEl.classList.remove('on');
+    clearTimeout(hintTimer);
+    hintTimer = null;
+  }
+
+  function hideText(delay = 0) {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
+      textBox.classList.remove('on');
+      textOn = false;
+      heardEl.classList.remove('on');
+      scheduleHint();
+    }, delay);
+  }
+
+  function scheduleHint() {
+    clearTimeout(hintTimer);
+    if (mode !== 'idle') return;
+    hintTimer = setTimeout(() => {
+      if (mode === 'idle' && !textOn) hintEl.classList.add('on');
+    }, 4000);
+  }
+
+  function setOffline(show) {
+    offlineEl.classList.toggle('on', show);
+    if (show) hintEl.classList.remove('on');
+  }
+
+  const TARGET = {
+    idle: 0,
+    closed: 0,
+    loading: 0.35,
+    notice: 0.45,
+    error: 0.5,
+    listening: 0.72,
+    thinking: 0.95,
+    wake: 1,
+    speaking: 1,
+  };
+
+  function applyEvent(ev) {
+    const prev = mode;
+    mode = ev.state || 'idle';
+
+    if (mode === 'closed' || mode === 'idle') {
+      if (mode === 'closed') {
+        hideText(0);
+      } else if (prev === 'loading') {
+        // The "STARTING UP" text should leave once the model is ready.
+        hideText(400);
+      } else if (prev === 'speaking') {
+        // Close immediately after speaking
+        hideText(0);
+      } else if (prev !== 'idle' && prev !== 'closed') {
+        hideText(2800);
+      } else {
+        scheduleHint();
+      }
+      return;
+    }
+
+    if (mode === 'loading') {
+      showText();
+      setText({ heard: '', main: '', label: 'STARTING UP', pulse: true });
+      return;
+    }
+
+    if (mode === 'wake') {
+      showText();
+      if (prev === 'idle' || prev === 'closed' || prev === 'loading') flash = 1;
+      setText({ heard: '', main: ev.text || '', label: 'J.A.R.V.I.S.' });
+      return;
+    }
+
+    if (mode === 'speaking') {
+      showText();
+      setText({ heard: '', main: ev.text || '', label: 'J.A.R.V.I.S.' });
+      return;
+    }
+
+    if (mode === 'listening') {
+      showText();
+      // Keep the last question or reply on screen while the user answers.
+      setText({ label: ev.followUp ? 'LISTENING FOR YOUR ANSWER' : 'LISTENING', pulse: true });
+      return;
+    }
+
+    if (mode === 'thinking') {
+      showText();
+      if (ev.heard) {
+        setText({ heard: '\u201c' + ev.heard + '\u201d', label: 'ONE MOMENT', pulse: true });
+      } else {
+        setText({ label: 'TRANSCRIBING', pulse: true });
+      }
+      return;
+    }
+
+    if (mode === 'notice') {
+      showText();
+      setText({ heard: '', main: ev.text || '', label: '', pulse: false });
+      hideText(0);
+      return;
+    }
+
+    if (mode === 'error') {
+      showText();
+      lastError = ev.text || 'Something went wrong.';
+      setText({ heard: '', main: lastError, label: 'ERROR', error: true });
+      offlineMsgEl.textContent = lastError;
+    }
+  }
+
+  // --- server events -------------------------------------------------------
+  const source = new EventSource('/events');
+  source.addEventListener('open', () => setOffline(false));
+  source.addEventListener('state', (e) => {
+    if (previewMode) return;
+    let ev;
+    try {
+      ev = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    setOffline(false);
+    applyEvent(ev);
+  });
+  source.addEventListener('error', () => {
+    // The local server stopped (Jarvis quit or crashed).
+    offlineMsgEl.textContent = lastError || 'Jarvis is offline.';
+    setOffline(true);
+    mode = 'closed';
+    hideText(0);
+  });
+
+  // --- arc reactor animation -----------------------------------------------
+  function cyan(a) {
+    return 'rgba(86, 211, 255, ' + a + ')';
+  }
+
+  function ring(radius, width, alpha) {
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = cyan(alpha);
+    ctx.stroke();
+  }
+
+  function drawReactor(t, eff) {
+    const cx = W / 2;
+    const cy = H * 0.41;
+    const grow = 0.7 + 0.3 * eff;
+    const U = Math.min(W, H) * 0.135 * grow * (1 + 0.015 * Math.sin(t * 2.4));
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalAlpha = Math.min(1, eff);
+
+    // Soft blue halo around the whole reactor.
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, U * 4.4);
+    halo.addColorStop(0, 'rgba(40, 150, 255, 0.22)');
+    halo.addColorStop(0.45, 'rgba(20, 110, 255, 0.08)');
+    halo.addColorStop(1, 'rgba(0, 40, 120, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, U * 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+
+    // Wake burst: an expanding shock ring when Jarvis wakes up.
+    if (flash > 0) {
+      const p = 1 - flash;
+      for (const [delay, alpha] of [[0, 0.55], [0.18, 0.35]]) {
+        const q = Math.max(0, p - delay);
+        if (q <= 0) continue;
+        ctx.beginPath();
+        ctx.arc(0, 0, U * (1.2 + q * 3.4), 0, Math.PI * 2);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = cyan(alpha * (1 - q));
+        ctx.stroke();
+      }
+    }
+
+    // Outer thin ring.
+    ring(U * 1.78, 1, 0.28);
+
+    // Tick marks ring, slowly rotating clockwise.
+    ctx.save();
+    ctx.rotate(t * 0.06);
+    ctx.strokeStyle = cyan(0.45);
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const long = i % 6 === 0;
+      const r1 = U * 1.68;
+      const r2 = r1 - (long ? U * 0.085 : U * 0.045);
+      ctx.lineWidth = long ? 1.6 : 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Dashed ring, rotating the other way.
+    ctx.save();
+    ctx.rotate(-t * 0.12);
+    ctx.beginPath();
+    ctx.arc(0, 0, U * 1.55, 0, Math.PI * 2);
+    ctx.setLineDash([1.5, 14]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = cyan(0.55);
+    ctx.stroke();
+    ctx.restore();
+
+    // Main segmented ring (thick glowing arcs).
+    ctx.save();
+    ctx.rotate(t * 0.22);
+    ctx.shadowColor = 'rgba(50, 170, 255, 0.9)';
+    ctx.shadowBlur = 22;
+    ctx.strokeStyle = cyan(0.85);
+    ctx.lineWidth = U * 0.085;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 5; i++) {
+      const start = (i / 5) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, U * 1.3, start, start + (48 * Math.PI) / 180);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Thin accent arcs, counter-rotating.
+    ctx.save();
+    ctx.rotate(-t * 0.36);
+    ctx.beginPath();
+    ctx.arc(0, 0, U * 1.16, 0, Math.PI * 2);
+    ctx.setLineDash([U * 0.42, U * 0.26]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = cyan(0.7);
+    ctx.stroke();
+    ctx.restore();
+
+    // Bright energy arcs near the core.
+    ctx.save();
+    ctx.rotate(t * 0.85);
+    ctx.shadowColor = 'rgba(140, 235, 255, 0.95)';
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = 'rgba(214, 248, 255, 0.9)';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    for (const [offset, len] of [[0, 0.55], [2.1, 0.38], [4.2, 0.5]]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, U * 0.93, offset + t * 0.4, offset + t * 0.4 + len);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Inner ring with small orbiting dots.
+    ring(U * 0.72, 2, 0.55);
+    ctx.save();
+    ctx.rotate(-t * 0.5);
+    ctx.fillStyle = 'rgba(180, 242, 255, 0.85)';
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * U * 0.72, Math.sin(a) * U * 0.72, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Faint triangle, a nod to the arc reactor in the films.
+    ctx.save();
+    ctx.rotate(t * 0.18);
+    ctx.strokeStyle = 'rgba(190, 245, 255, 0.32)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+      const x = Math.cos(a) * U * 0.3;
+      const y = Math.sin(a) * U * 0.3;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+
+    // Glowing core.
+    const pulse = 1 + 0.05 * Math.sin(t * 3.1);
+    const coreR = U * 0.52 * pulse;
+    ctx.save();
+    ctx.shadowColor = 'rgba(60, 190, 255, 0.9)';
+    ctx.shadowBlur = 42;
+    const core = ctx.createRadialGradient(0, 0, 0, 0, 0, coreR);
+    core.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    core.addColorStop(0.28, 'rgba(200, 248, 255, 0.95)');
+    core.addColorStop(0.62, 'rgba(70, 200, 255, 0.72)');
+    core.addColorStop(1, 'rgba(10, 90, 220, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Orbiting particles.
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of particles) {
+      ctx.beginPath();
+      ctx.arc(Math.cos(p.a) * p.r * U, Math.sin(p.a) * p.r * U, p.size, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(150, 230, 255, ' + (p.life * 0.75) + ')';
+      ctx.fill();
+    }
+
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function updateParticles(dt, eff, U) {
+    // Spawn more particles while Jarvis is active.
+    if (eff > 0.4 && particles.length < 70) {
+      const n = dt * 26 * eff;
+      for (let i = 0; i < Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); i++) {
+        const dir = Math.random() < 0.5 ? -1 : 1;
+        particles.push({
+          a: Math.random() * Math.PI * 2,
+          r: 1.45 + Math.random() * 1.15,
+          speed: dir * (0.15 + Math.random() * 0.5),
+          size: 0.9 + Math.random() * 1.6,
+          life: 1,
+          decay: 0.16 + Math.random() * 0.22,
+        });
+      }
+    }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.a += p.speed * dt;
+      p.life -= p.decay * dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+  }
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    const t = now / 1000;
+
+    const target = TARGET[mode] ?? 0;
+    const k = target > level ? 6 : 2.2;
+    level += (target - level) * Math.min(1, dt * k);
+    if (Math.abs(target - level) < 0.002) level = target;
+    if (flash > 0) flash = Math.max(0, flash - dt * 2.2);
+
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+
+    updateParticles(dt, level, U());
+    if (level > 0.004) drawReactor(t, level);
+
+    requestAnimationFrame(frame);
+  }
+
+  function U() {
+    return Math.min(W, H) * 0.135;
+  }
+
+  requestAnimationFrame(frame);
+
+  // Debug/preview mode: render a chosen state without the daemon. Use ?preview=<state>.
+  window.__jarvisApply = applyEvent;
+  if (previewMode) {
+    const st = params.get('preview') || 'idle';
+    const ev = { state: st };
+    if (params.has('text')) ev.text = params.get('text');
+    if (params.has('heard')) ev.heard = params.get('heard');
+    if (params.has('label')) ev.label = params.get('label');
+    if (params.get('followUp') === '1') ev.followUp = true;
+    // Disable CSS transitions so the preview renders at full opacity instantly.
+    const style = document.createElement('style');
+    style.textContent = '* { transition: none !important; animation: none !important; }';
+    document.head.appendChild(style);
+    applyEvent(ev);
+    const tgt = TARGET[st];
+    if (typeof tgt === 'number') level = tgt;
+    if (st === 'wake') flash = 1;
+    if (st === 'idle' && params.get('hint') === '1') hintEl.classList.add('on');
+    if (params.get('offline') === '1') setOffline(true);
+  }
+})();
+</script>
+</body>
+</html>
